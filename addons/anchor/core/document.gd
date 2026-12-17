@@ -141,9 +141,13 @@ static func decode(content):
 	if not r.clips.has(r.current): return null
 	r.cursor=clampf(r.cursor,0,r.duration)
 	for a in r.points:
-		if not r.Motion.validate(a,r.clips,["p"]): return null
+		if not r.Motion.validate(a,r.clips,["p","relative","control"]): return null
+		for tracks in a.get("tracks",{}).values():
+			if not a.has("parent") and not tracks.get("relative",[]).is_empty(): return null
 	for l in r.layers:
 		if not r.Motion.validate(l,r.clips,r.Motion.LAYER_PROPERTIES): return null
+		for fx in l.get("effects",[]):
+			if not r.Motion.validate(fx,r.clips,r.Effects.PARAMETERS): return null
 	return r
 
 static func read_frames(r,frames):

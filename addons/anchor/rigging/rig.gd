@@ -31,13 +31,18 @@ func ensure_rest(previous=null):
 	else:
 		clip.rest=previous.duplicate(true)
 
+func track_owners():
+	var owners=points+layers
+	for l in layers: owners.append_array(l.get("effects",[]))
+	return owners
+
 func duplicate_clip(title):
 	if title.is_empty() or clips.has(title): return false
 	ensure_rest()
 	var c=clips[current].duplicate(true)
 	c.title=title
 	clips[title]=c
-	for obj in points+layers:
+	for obj in track_owners():
 		if obj.has("tracks") and obj.tracks.has(current):
 			obj.tracks[title]=obj.tracks[current].duplicate(true)
 	current=title
@@ -64,8 +69,16 @@ func anchored(i):
 	var a=points[i]
 	return a.fixed or barrier(i)
 
+var active_controls={}
+
+func control(i):
+	return active_controls.get(i,points[i])
+
+func locked(i):
+	return control(i).get("locked",false)
+
 func barrier(i):
-	var a=points[i]
+	var a=control(i)
 	return a.get("locked",false) or a.get("block",false)
 
 func can_parent(id,parent):
@@ -95,7 +108,7 @@ func control_targets(requested):
 	for id in requested:
 		var delta=requested[id]-points[id].p
 		var group=rigid_selection([id])
-		if group.any(func(i): return points[i].fixed or points[i].get("locked",false)): continue
+		if group.any(func(i): return points[i].fixed or locked(i)): continue
 		# Multiple runtime controls on one rigid attachment must agree.
 		if group.any(func(i): return requested.has(i) and not (requested[i]-points[i].p).is_equal_approx(delta)): continue
 		for i in group: result[i]=points[i].p+delta
@@ -107,13 +120,13 @@ func place(targets):
 	var children={}
 	for i in points.size():
 		var a=points[i]
-		if not a.has("parent") or not a.get("follow",true) or a.get("locked",false) or a.fixed or targets.has(i): continue
+		if not a.has("parent") or not control(i).get("follow",true) or locked(i) or a.fixed or targets.has(i): continue
 		if not children.has(a.parent): children[a.parent]=[]
 		children[a.parent].append(i)
 	var destinations=targets.duplicate()
 	while not pending.is_empty():
 		var i=pending.pop_back()
-		if points[i].get("locked",false): continue
+		if locked(i): continue
 		var delta=destinations[i]-points[i].p
 		points[i].p=destinations[i]
 		for child in children.get(i,[]):
@@ -149,12 +162,19 @@ func pose():
 
 func restore(s):
 	for i in points.size():
-		if not points[i].get("locked",false): points[i].p=s.p[i]
+		if not locked(i): points[i].p=s.p[i]
 	for i in layers.size(): layers[i].variant=s.v[i]
 
 func sample(t):
 	cursor=t
 	var c=clips[current]
+	active_controls.clear()
+	for i in points.size():
+		if not points[i].has("tracks"): continue
+		for k in points[i].tracks.get(current,{}).get("control",[]):
+			if k.t>t: break
+			active_controls[i]=k.value
+		if active_controls.has(i) and locked(i): points[i].p=active_controls[i].world
 	if not keys.is_empty():
 		sample_base(t)
 	elif c.has("rest"):
@@ -164,7 +184,7 @@ func sample(t):
 	var targets={}
 	for i in points.size():
 		var track=Motion.track(points[i],current,"p")
-		if not track.is_empty() and not points[i].get("locked",false): targets[i]=Motion.sample(track,t)
+		if not track.is_empty() and not locked(i): targets[i]=Motion.sample(track,t)
 	for l in layers:
 		for prop in ["opacity","turn","magnify"]:
 			if l.has("base_"+prop): l[prop]=l["base_"+prop]
@@ -177,6 +197,13 @@ func sample(t):
 				l["base_"+prop]=l.get(prop,Motion.DEFAULTS[prop])
 			l[prop]=Motion.sample(tracks[prop],t)
 	apply_targets(targets)
+	var relative={}
+	for i in points.size():
+		if not points[i].has("tracks"): continue
+		var offsets=points[i].tracks.get(current,{}).get("relative",[])
+		if not offsets.is_empty() and not locked(i) and control(i).get("follow",true) and points[i].has("parent"):
+			relative[i]=points[points[i].parent].p+Motion.sample(offsets,t)
+	apply_targets(relative)
 
 func apply_targets(targets):
 	if targets.is_empty(): return
@@ -204,7 +231,7 @@ func sample_base(t):
 	if a!=b:
 		var u=Motion.ease_fraction(keys[a].get("curve","linear"),float(t-a)/(b-a))
 		for i in points.size():
-			if points[i].get("locked",false): continue
+			if locked(i): continue
 			points[i].p=points[i].p.lerp(keys[b].p[i],u)
 		solve(-1,Vector2.ZERO)
 
@@ -220,7 +247,7 @@ func edges():
 # Project pair distances. In follow mode, fixed points resist motion until
 # the target cannot be reached, then the whole connected island translates.
 func solve(id,target):
-	if id>=0 and (points[id].fixed or points[id].get("locked",false)): return
+	if id>=0 and (points[id].fixed or locked(id)): return
 	var pairs=edges()
 	if id>=0 and Limb.solve(self,pairs,id,target): return
 	if id<0:
@@ -230,7 +257,7 @@ func solve(id,target):
 	for e in pairs:
 		if id!=e[0] and id!=e[1]: continue
 		var mid=e[0] if id==e[1] else e[1]
-		if anchored(mid) or (points[mid].get("parent",-1)==id and points[mid].get("follow",true)): continue
+		if anchored(mid) or (points[mid].get("parent",-1)==id and control(mid).get("follow",true)): continue
 		for f in pairs:
 			if mid!=f[0] and mid!=f[1]: continue
 			var root=f[0] if mid==f[1] else f[1]

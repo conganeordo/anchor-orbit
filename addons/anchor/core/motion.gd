@@ -74,8 +74,16 @@ static func validate(obj,clips,props):
 				var c=k.get("curve")
 				if not valid_curve(c): return false
 				var v=k.get("value")
-				if prop=="p" and not v is Vector2: return false
+				if prop in ["p","relative"] and not v is Vector2: return false
+				if prop=="control":
+					if not v is Dictionary or not v.get("world") is Vector2 or c!="step": return false
+					for flag in ["follow","block","locked"]:
+						if not v.get(flag) is bool: return false
 				if prop=="variant" and (not v is int or v<0 or v>=obj.assets.size() or not c is String or c!="step"): return false
+				if prop in ["amount","cycles","damping","x","y"]:
+					if typeof(v) not in [TYPE_FLOAT,TYPE_INT] or not is_finite(v): return false
+					if prop=="cycles" and (v<1 or v>100): return false
+					if prop=="damping" and (v<0.01 or v>5): return false
 				if prop in ["magnify","turn"] and (typeof(v) not in [TYPE_FLOAT,TYPE_INT] or not is_finite(v)): return false
 				if prop=="magnify" and (v<0.01 or v>100): return false
 				if prop=="opacity" and (typeof(v) not in [TYPE_FLOAT,TYPE_INT] or v<0 or v>1): return false

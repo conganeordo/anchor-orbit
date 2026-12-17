@@ -10,6 +10,7 @@ var handles=preload("transform_handles.gd").new()
 var pins=true
 var geo=[]
 var ghosts=[]
+var trajectory=PackedVector2Array()
 var clean=false
 var camera_frame=Rect2()
 var bg=0
@@ -95,13 +96,16 @@ func _draw():
 		draw_line(Vector2(0,center().y+203*zoom),Vector2(size.x,center().y+203*zoom),Color("303034"))
 	draw_set_transform(center(),0,Vector2.ONE*zoom)
 	for g in ghosts:
-		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(),g[0],g[1],PackedColorArray([Color(0.6,0.9,1,0.19)]),g[2],PackedInt32Array(),PackedFloat32Array(),g[3].get_rid())
+		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(),g[0],g[1],PackedColorArray([Color(0.6,0.9,1,0.19/absf(g[4])) if g.size()>4 and g[4]<0 else Color(1,0.68,0.42,0.19/absf(g[4]) if g.size()>4 else 0.19)]),g[2],PackedInt32Array(),PackedFloat32Array(),g[3].get_rid())
 	for i in rig.draw_order():
 		var l=rig.layers[i]
 		if not l.visible: continue
 		var texture=overrides.get(i,l.assets[l.variant].tex)
 		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(),rig.triangles(l),geo[i],PackedColorArray([Color(1,1,1,l.get('opacity',1.0)) ]),rig.uvs(l),PackedInt32Array(),PackedFloat32Array(),texture.get_rid())
 	if clean: return
+	if trajectory.size()>1:
+		draw_polyline(trajectory,Color("ffaf68"),1.4/zoom,true)
+		for p in trajectory: draw_circle(p,2.2/zoom,Color("ffcf94"))
 	if camera_frame.has_area():
 		draw_rect(camera_frame,Color(0.40,0.76,1.0,0.88),false,1.5/zoom)
 		for v in [Vector2.ZERO,Vector2.RIGHT,Vector2.DOWN,Vector2.ONE]:

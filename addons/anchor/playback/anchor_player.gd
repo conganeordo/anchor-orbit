@@ -1,12 +1,29 @@
 extends Node2D
 ## Attach this script to a Node2D. Supply a saved .anchor.json file.
 @export_file("*.json") var source: String
+const Asset=preload("../core/anchor_resource.gd")
+@export var resource:Asset:
+	set(value):
+		if resource and resource.changed.is_connected(reload_resource): resource.changed.disconnect(reload_resource)
+		resource=value
+		if value:
+			resource.changed.connect(reload_resource)
+			if is_node_ready(): reload_resource()
+@export var initial_clip:String
 @export var playing=true
 @export var speed=1.0
 @export var loop=true
 signal animation_event(event_name)
 signal animation_finished
 const Transport=preload("motion_player.gd")
+
+var overlays=preload("overlays.gd").new()
+var smooth_fade=false
+
+func set_overlays(items):
+	if not view.rig or not overlays.configure(view.rig,items): return false
+	seek(view.rig.cursor)
+	return true
 
 var transition={}
 var fade_duration=0.0
@@ -29,9 +46,10 @@ func play_clip(title,fade_seconds=0.0,sync_phase=false):
 	if not view.rig or not view.rig.clips.has(title) or not is_finite(fade_seconds): return false
 	var phase=normalized_phase()
 	transition=animated_pose.duplicate(true) if not animated_pose.is_empty() else view.rig.pose()
-	transition.properties=[]
-	for l in view.rig.layers:
-		transition.properties.append([l.get("turn",0.0),l.get("magnify",1.0),l.get("opacity",1.0)])
+	if not transition.has("properties"): transition.properties=[]
+	if transition.properties.is_empty():
+		for l in view.rig.layers:
+			transition.properties.append([l.get("turn",0.0),l.get("magnify",1.0),l.get("opacity",1.0)])
 	fade_duration=maxf(0,fade_seconds)
 	fade_time=0.0
 	view.rig.current=title
@@ -55,17 +73,66 @@ func _ready():
 	view.clean=true
 	view.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	add_child(view)
-	if source!="": load_file(source)
+	if resource: reload_resource()
+	elif source!="": load_file(source)
 
 func load_file(path):
 	var rig=preload("../core/document.gd").decode(FileAccess.get_file_as_string(path))
+	if not rig: return false
+	resource=null
+	return install(rig)
+
+func reload_resource():
+	if not resource: return false
+	var rig=resource.instantiate_rig()
+	if not rig: return false
+	if not view.rig: return install(rig)
+	var phase=normalized_phase()
+	var prev=view.rig
+	if rig.clips.has(prev.current): rig.current=prev.current
+	var pins={}
+	var images={}
+	for i in targets: pins[prev.points[i].get("title","")]=targets[i]
+	for i in view.overrides: images[prev.layers[i].title]=view.overrides[i]
+	view.rig=rig
+	transition.clear()
+	animated_pose.clear()
+	overlays=preload("overlays.gd").new()
+	targets.clear()
+	view.overrides.clear()
+	if skin not in rig.skin_names(): skin=""
+	for title in pins:
+		var i=lookup(rig.points,title)
+		if i>=0: targets[i]=pins[title]
+	for title in images: set_texture(title,images[title])
+	seek(phase*rig.duration)
+	return true
+
+# AnimationTree can drive these properties via value tracks. Its clock owns
+# the event timeline in this mode, so pose sampling is silent.
+var tree_phase:float:
+	get: return normalized_phase()
+	set(value):
+		if view.rig and is_finite(value):
+			pause()
+			seek_phase(value)
+var tree_weight:float:
+	get: return overlays.stack[0].get("weight",1.0) if not overlays.stack.is_empty() else 0.0
+	set(value):
+		if view.rig and not overlays.stack.is_empty() and is_finite(value):
+			overlays.stack[0].weight=clampf(value,0,1)
+			seek(view.rig.cursor)
+
+func install(rig):
 	if rig==null: return false
 	transition={}
+	overlays=preload("overlays.gd").new()
 	targets.clear()
 	view.overrides.clear()
 	animated_pose.clear()
 	skin=""
 	view.rig=rig
+	if rig.clips.has(initial_clip): rig.current=initial_clip
 	for clip in rig.clips.values():
 		if not clip.has('rest'): clip.rest=rig.pose()
 	if playing: play()
@@ -77,6 +144,7 @@ func seek(frame):
 	view.rig.sample(clampf(frame,0,view.rig.duration))
 	if not transition.is_empty() and fade_time<fade_duration:
 		var u=fade_time/fade_duration
+		if smooth_fade: u=u*u*(3-2*u)
 		for j in view.rig.points.size():
 			view.rig.points[j].p=transition.p[j].lerp(view.rig.points[j].p,u)
 		for i in view.rig.layers.size():
@@ -91,10 +159,15 @@ func seek(frame):
 			l.opacity=lerpf(a[2],l.get("opacity",1.0),u)
 		if u>0: view.rig.solve(-1,Vector2.ZERO)
 	animated_pose=view.rig.pose()
+	if not overlays.stack.is_empty():
+		animated_pose.properties=[]
+		for l in view.rig.layers:
+			animated_pose.properties.append([l.get("turn",0.0),l.get("magnify",1.0),l.get("opacity",1.0)])
+		overlays.apply(view.rig)
 	var requested={}
 	for i in targets:
 		var a=view.rig.points[i]
-		if not a.get("locked",false): requested[i]=a.p.lerp(targets[i][0],targets[i][1])
+		if not view.rig.locked(i): requested[i]=a.p.lerp(targets[i][0],targets[i][1])
 	view.rig.control_targets(requested)
 	if skin!="":
 		for l in view.rig.layers:
@@ -166,7 +239,7 @@ func set_target(title,pos,weight=1.0):
 	if not view.rig: return false
 	var i=lookup(view.rig.points,title)
 	if i<0: return false
-	if view.rig.rigid_selection([i]).any(func(j): return view.rig.points[j].get("locked",false) or view.rig.points[j].fixed) or not pos.is_finite() or not is_finite(weight) or weight<0 or weight>1:
+	if view.rig.rigid_selection([i]).any(func(j): return view.rig.locked(j) or view.rig.points[j].fixed) or not pos.is_finite() or not is_finite(weight) or weight<0 or weight>1:
 		last_error="Locked pin or invalid target: "+title
 		return false
 	if weight==0: targets.erase(i)

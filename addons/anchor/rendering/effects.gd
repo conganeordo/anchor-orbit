@@ -26,11 +26,22 @@ static func valid(stack):
 
 # Periodic steady state of x'' + 2*zeta*w0*x' + w0²*x = F*cos(w*t).
 # Phase is derived solely from the clip clock, so reverse seeks are reproducible.
+const PARAMETERS=["amount","cycles","damping","x","y"]
+
+static func evaluated(fx,r):
+	var lanes=fx.get("tracks",{}).get(r.current,{})
+	if lanes.is_empty(): return fx
+	var value=fx.duplicate()
+	for k in lanes:
+		if not lanes[k].is_empty(): value[k]=r.Motion.sample(lanes[k],r.cursor)
+	return value
+
 static func apply(r,l,verts,uv):
 	var center=r.warp(l,l.size*0.5)
 	var distances:PackedFloat64Array=r.fit_table(l,uv).distances
-	for fx in l.get("effects",[]):
-		if not fx.enabled: continue
+	for source in l.get("effects",[]):
+		if not source.enabled: continue
+		var fx=evaluated(source,r)
 		if extensions.has(fx.id):
 			extensions[fx.id].call(verts,uv,fx,r.cursor,r.fps)
 			continue

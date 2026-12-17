@@ -44,3 +44,13 @@ godot --headless --path . --fixed-fps 60 --script res://tests/play.gd
 Windows Desktop 导出预设显式包含 art/*.anchor.json 和许可文件。先创建 .local 目录，运行 `godot --headless --path . --export-pack "Windows Desktop" .local/OrbitCat.pck`。可以使用 `godot --main-pack .local/OrbitCat.pck` 运行资源包。导出 Windows 可执行文件需要匹配的 Godot 导出模板。
 
 [实测与集成记录](TESTING.md)
+
+## 局部动画和规模测试
+
+在项目根目录运行。第一个测试把战斗叠加到跑步和跳跃姿势，验证遮罩外锚点、事件和过渡打断，写出 Rust 对照采样。第二个用真实 AnimationTree 值轨道驱动权重与相位。第三个测共享资源的 CPU 耗时和 Godot 静态内存。游戏默认按键仍使用原有整身战斗片段。
+
+```powershell
+godot --headless --path . --script res://tests/overlays.gd -- "$env:TEMP/samples.json"
+godot --headless --path . --script res://tests/tree.gd
+godot --headless --path . --fixed-fps 60 --script res://tests/crowd.gd
+```
