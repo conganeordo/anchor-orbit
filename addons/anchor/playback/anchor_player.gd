@@ -12,8 +12,22 @@ var transition={}
 var fade_duration=0.0
 var fade_time=0.0
 
-func play_clip(title,fade_seconds=0.0):
+func seek_phase(phase):
+	if not view.rig or not is_finite(phase): return false
+	seek((fposmod(phase,1.0) if loop else clampf(phase,0,1))*view.rig.duration)
+	return true
+
+func normalized_phase():
+	return view.rig.cursor/float(view.rig.duration) if view.rig else 0.0
+
+# Carry gait timing between cycles. Entering mid-cycle is a silent seek,
+# so the frame-zero event cannot double-fire during a transition.
+func play_synced(title,fade_seconds=0.0):
+	return play_clip(title,fade_seconds,true)
+
+func play_clip(title,fade_seconds=0.0,sync_phase=false):
 	if not view.rig or not view.rig.clips.has(title) or not is_finite(fade_seconds): return false
+	var phase=normalized_phase()
 	transition=animated_pose.duplicate(true) if not animated_pose.is_empty() else view.rig.pose()
 	transition.properties=[]
 	for l in view.rig.layers:
@@ -21,7 +35,10 @@ func play_clip(title,fade_seconds=0.0):
 	fade_duration=maxf(0,fade_seconds)
 	fade_time=0.0
 	view.rig.current=title
-	play()
+	if sync_phase:
+		seek_phase(phase)
+		playing=true
+	else: play()
 	return true
 
 var skin=""

@@ -22,15 +22,15 @@
 
 [Orbit.anchor.json](art/Orbit.anchor.json) 是 Anchor 工程。用 Anchor 编辑器打开即可修改动作、贴图、锚点和事件。保留片段名、右腕锚点和 strike 事件，保存后重启场景。替换工程前先提交自己的修改。
 
-| 片段 | 帧数 @ 30 fps | 用途 |
+| 片段 | 帧数（默认 30 fps） | 用途 |
 | --- | ---: | --- |
 | idle | 60 | 呼吸、头部和围巾摆动 |
 | walk | 24 | 双脚交替支撑，156 px/s |
-| run | 15 | 较短支撑期、高抬腿和腾空，345 px/s |
+| run | 20 @ 40 fps | 较短支撑期、高抬腿和腾空，345 px/s |
 | jump | 22 | 团腿、展臂、准备落地，末帧保持到落地 |
 | combat | 18 | 蓄力、伸拳、收势。第 7 帧发送 strike |
 
-动作来自 anchor-editor 的 examples/orbit，沿用示例小猫的 11 层和 17 个锚点。addons/anchor 来自 anchor-godot 的 ff74e39，包含对应 LICENSE。项目根目录为 MIT 授权。
+动作来自 anchor-editor 的 examples/orbit，沿用示例小猫的 11 层和 17 个锚点。addons/anchor 来自 anchor-godot，已同步步态相位与默认属性恢复修复，包含对应 LICENSE。项目根目录为 MIT 授权。
 
 ## 验证与导出
 

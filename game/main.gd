@@ -39,6 +39,10 @@ var muted=false
 var clip=""
 var clip_log=[]
 var strikes=0
+var planted=""
+var plant_x=0.0
+var plant_facing=1
+var correcting=false
 
 func _ready():
 	add_child(Backdrop.new())
@@ -100,6 +104,7 @@ func reset():
 	refresh()
 
 func respawn():
+	release_foot()
 	hero.position=checkpoint
 	hero.velocity=Vector2.ZERO
 	facing=1
@@ -113,18 +118,78 @@ func respawn():
 	change("idle",0)
 	camera_x=clampf(hero.position.x-370,0,2980)
 
+func release_foot():
+	if correcting: actor.release_target(planted)
+	correcting=false
+	planted=""
+
+func stance_fraction(name):
+	return 0.35 if name=="run" else 0.5
+
+# The blend's length projection may push a boot below the deck. Resolve
+# only those penetrations, for this tick, without persisting a new target.
+func floor_limit():
+	if not hero.is_on_floor() or actor.transition.is_empty(): return
+	var rig=actor.view.rig
+	var changed=false
+	for name in ["左踝","右踝"]:
+		var i=actor.lookup(rig.points,name)
+		if i<0 or rig.points[i].p.y<=177.01: continue
+		rig.solve(i,Vector2(rig.points[i].p.x,177))
+		changed=true
+	if changed: actor.view.refresh()
+
+# Keep the supporting ankle in level space during a gait crossfade.
+# Swing, direction changes and leaving the ground end the contact.
+func ground_foot():
+	if not hero.is_on_floor() or clip not in ["walk","run"]:
+		release_foot()
+		return
+	var phase=actor.normalized_phase()
+	var side=0 if phase<0.5 else 1
+	var t=phase-side*0.5
+	var contact=stance_fraction(clip)
+	if t>=contact:
+		release_foot()
+		return
+	var name="左踝" if side==0 else "右踝"
+	if name!=planted or plant_facing!=facing:
+		release_foot()
+		planted=name
+		plant_facing=facing
+		var stride=345*0.5 if clip=="run" else 156*0.8
+		var nominal=(side*2-1)*32*SCALE+stride*(contact*0.5-t)
+		var actual=SCALE*actor.marker(name).origin.x
+		# An airborne or fading pose is not a reliable landing reference.
+		plant_x=hero.position.x+facing*clampf(actual,nominal-1,nominal+1)
+	var target=Vector2((plant_x-hero.position.x)*facing/SCALE,177)
+	# Avoid a second solve during normal unconstrained playback.
+	if correcting or actor.marker(name).origin.distance_to(target)>0.15:
+		correcting=actor.set_target(name,target)
+
 func change(next,fade=0.115):
 	if next==clip: return
-	var phase=-1.0
-	if next in ["walk","run"] and clip in ["walk","run"]:
-		phase=actor.view.rig.cursor/actor.view.rig.duration
+	var stepping_off=clip=="idle" and next=="walk"
+	var sync=next in ["walk","run"] and clip in ["walk","run"]
+	if not sync: release_foot()
+	var old_clip=clip
 	clip=next
 	clip_log.append(next)
 	if clip_log.size()>48: clip_log.pop_front()
 	actor.loop=next not in ["jump","combat"]
 	actor.speed=1
-	actor.play_clip(next,fade)
-	if phase>=0: actor.seek(phase*actor.view.rig.duration)
+	if sync:
+		actor.play_synced(next,fade)
+		# The run has a flight interval. Match progress through the supporting
+		# foot's stance rather than treating flight as extra time on the floor.
+		var phase=actor.normalized_phase()
+		var half=0.5 if phase>=0.5 else 0.0
+		var progress=(phase-half)/stance_fraction(old_clip)
+		if progress<=1: actor.seek_phase(half+progress*stance_fraction(next))
+	else:
+		actor.play_clip(next,fade)
+		# Enter part way through stance where the trailing shoe matches idle.
+		if stepping_off: actor.seek_phase(0.25+(51-32)*SCALE/(156*0.8))
 
 func locomotion():
 	if not hero.is_on_floor() and coyote<=0: return "jump"
@@ -214,8 +279,12 @@ func _physics_process(dt):
 	hero.position.x=clampf(hero.position.x,30,4225)
 	if falling and hero.is_on_floor(): burst(hero.position,Color("8ff5e0"),9)
 	if clip!="combat": change(locomotion())
-	if clip in ["run","walk"]: actor.speed=clampf(absf(hero.velocity.x)/(345 if clip=="run" else 156),0.55,1.2)
+	if clip in ["run","walk"]:
+		# Advance by actual horizontal travel, including acceleration and braking.
+		actor.speed=absf(hero.get_position_delta().x)/dt/(345 if clip=="run" else 156)
 	actor.advance(dt)
+	ground_foot()
+	floor_limit()
 	if hero.position.y>825: hurt(true)
 	if hero.is_on_floor() and hero.position.x>1420 and hero.position.x<1920 and checkpoint==SPAWN:
 		checkpoint=Vector2(1460,505)
@@ -255,7 +324,7 @@ func _physics_process(dt):
 	refresh()
 
 func refresh():
-	world.position.x=-round(camera_x)
+	world.position.x=-camera_x
 	far.position.x=-round(camera_x*0.36)
 	actor.modulate.a=0.44 if hit_time>0 and sin(clock*30)<0 else 1
 	props.queue_redraw()

@@ -170,7 +170,12 @@ func sample(t):
 			if l.has("base_"+prop): l[prop]=l["base_"+prop]
 		var tracks=l.get("tracks",{}).get(current,{})
 		for prop in tracks:
-			if not tracks[prop].is_empty(): l[prop]=Motion.sample(tracks[prop],t)
+			if tracks[prop].is_empty(): continue
+			# Older and generated clips may omit base values. Capture them before
+			# the first animated write so a later unkeyed clip restores the layer.
+			if prop!="variant" and not l.has("base_"+prop):
+				l["base_"+prop]=l.get(prop,Motion.DEFAULTS[prop])
+			l[prop]=Motion.sample(tracks[prop],t)
 	apply_targets(targets)
 
 func apply_targets(targets):
