@@ -28,6 +28,7 @@ static func valid(stack):
 # Phase is derived solely from the clip clock, so reverse seeks are reproducible.
 static func apply(r,l,verts,uv):
 	var center=r.warp(l,l.size*0.5)
+	var distances:PackedFloat64Array=r.fit_table(l,uv).distances
 	for fx in l.get("effects",[]):
 		if not fx.enabled: continue
 		if extensions.has(fx.id):
@@ -54,6 +55,5 @@ static func apply(r,l,verts,uv):
 					var d=verts[i]-Vector2(fx.x,fx.y)
 					if d.length()<fx.amount: offset=(d.normalized() if d.length()>0 else Vector2.UP)*(fx.amount-d.length())
 				"波浪": offset.y=fx.amount*sin(phase+TAU*p.x)
-			var strength=1.0
-			for pin in l.local: strength=minf(strength,(p*l.size).distance_to(pin)/18.0)
+			var strength=1.0 if l.local.is_empty() else minf(1.0,distances[i]/18.0)
 			verts[i]+=offset*strength

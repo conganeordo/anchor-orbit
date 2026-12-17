@@ -11,6 +11,7 @@ func press(code,on):
 	Input.flush_buffered_events()
 
 func run():
+	seed(7411) # Reproduce particles for frame comparisons.
 	game=load("res://main.tscn").instantiate()
 	root.add_child(game)
 	game.muted=true

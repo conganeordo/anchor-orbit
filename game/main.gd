@@ -43,6 +43,7 @@ var planted=""
 var plant_x=0.0
 var plant_facing=1
 var correcting=false
+var hud_state=[]
 
 func _ready():
 	add_child(Backdrop.new())
@@ -278,6 +279,7 @@ func _physics_process(dt):
 	hero.move_and_slide()
 	hero.position.x=clampf(hero.position.x,30,4225)
 	if falling and hero.is_on_floor(): burst(hero.position,Color("8ff5e0"),9)
+	actor.view.begin_update()
 	if clip!="combat": change(locomotion())
 	if clip in ["run","walk"]:
 		# Advance by actual horizontal travel, including acceleration and braking.
@@ -285,6 +287,7 @@ func _physics_process(dt):
 	actor.advance(dt)
 	ground_foot()
 	floor_limit()
+	actor.view.end_update()
 	if hero.position.y>825: hurt(true)
 	if hero.is_on_floor() and hero.position.x>1420 and hero.position.x<1920 and checkpoint==SPAWN:
 		checkpoint=Vector2(1460,505)
@@ -328,4 +331,7 @@ func refresh():
 	far.position.x=-round(camera_x*0.36)
 	actor.modulate.a=0.44 if hit_time>0 and sin(clock*30)<0 else 1
 	props.queue_redraw()
-	hud.queue_redraw()
+	var state=[hp,points,muted,finished,lost,frozen,hero.position.x,minf(camera_x,360)]
+	if state!=hud_state:
+		hud_state=state
+		hud.queue_redraw()

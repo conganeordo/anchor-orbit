@@ -158,9 +158,11 @@ func _draw():
 		order=k.value
 	for i in order:
 		var l=data.layers[i]
-		var verts=a[i].xy.duplicate()
+		var verts:PackedVector2Array=a[i].xy
 		if t>0:
-			for j in verts.size(): verts[j]=verts[j].lerp(b[i].xy[j],t)
+			verts=verts.duplicate()
+			var next:PackedVector2Array=b[i].xy
+			for j in verts.size(): verts[j]=verts[j].lerp(next[j],t)
 		var texture=l.images[int(l.skins.get(skin,a[i].variant))]
 		var colors=PackedColorArray([Color(1,1,1,lerpf(a[i].opacity,b[i].opacity,t))])
 		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(),l.triangles,verts,colors,l.uv,PackedInt32Array(),PackedFloat32Array(),texture.get_rid())

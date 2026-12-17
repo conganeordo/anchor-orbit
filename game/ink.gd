@@ -7,18 +7,22 @@ const WHITE=Color("faf3ff")
 const INK=Color("10132eea")
 const RED=Color("ff6683")
 var bold=FontVariation.new()
+var styles={}
 
 func _ready():
 	bold.base_font=ThemeDB.fallback_font
 	bold.variation_embolden=0.8
 
 func box(x,y,w,h,fill,rad=12,edge=Color.TRANSPARENT):
-	var s=StyleBoxFlat.new()
-	s.bg_color=fill
-	s.set_corner_radius_all(rad)
-	s.border_color=edge
-	s.set_border_width_all(1)
-	draw_style_box(s,Rect2(x,y,w,h))
+	var key=[fill,rad,edge]
+	if not styles.has(key):
+		var s=StyleBoxFlat.new()
+		s.bg_color=fill
+		s.set_corner_radius_all(rad)
+		s.border_color=edge
+		s.set_border_width_all(1)
+		styles[key]=s
+	draw_style_box(styles[key],Rect2(x,y,w,h))
 
 func text(x,y,label,size=18,c=WHITE,center=false):
 	if center: x-=bold.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x/2
@@ -73,7 +77,7 @@ func _draw():
 	text(gate.x,297,"EXTRACTION",17,MINT,true)
 	for i in game.stars.size():
 		var item=game.stars[i]
-		if item.taken: continue
+		if item.taken or item.p.x<game.camera_x-32 or item.p.x>game.camera_x+1312: continue
 		var p=item.p+Vector2(0,sin(t*3+i)*5)
 		for k in range(3,0,-1): draw_circle(p,13+k*5,Color("ffae4319"))
 		draw_circle(p,15,Color("ed823f"),true,-1,true)
@@ -81,7 +85,7 @@ func _draw():
 		draw_circle(p-Vector2(0,2),11,Color("f09838"),true,-1,true)
 		star(p-Vector2(0,2),10,Color("fff4a7"))
 	for b in game.bots:
-		if b.live: bot(b.p)
+		if b.live and b.p.x>game.camera_x-42 and b.p.x<game.camera_x+1322: bot(b.p)
 	if game.hero.is_on_floor():
 		draw_set_transform(game.hero.position,0,Vector2(1,0.18))
 		draw_circle(Vector2.ZERO,32,Color("051021a0"))

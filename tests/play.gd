@@ -30,6 +30,7 @@ func shot(label):
 	root.get_texture().get_image().save_png("res://.local/"+label+".png")
 
 func run():
+	seed(7411) # Reproduce particles for frame comparisons.
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
 	await wait_frames(20)

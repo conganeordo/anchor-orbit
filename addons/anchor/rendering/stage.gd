@@ -24,7 +24,24 @@ func center():
 func world(p):
 	return (p-center())/zoom
 
+# Batch several pose changes within a physics tick. Points and markers
+# remain current, geometry is rebuilt once when the outer batch ends.
+var batch_depth=0
+var pending=false
+
+func begin_update():
+	batch_depth+=1
+
+func end_update():
+	assert(batch_depth>0)
+	batch_depth-=1
+	if batch_depth==0 and pending: refresh()
+
 func refresh():
+	if batch_depth>0:
+		pending=true
+		return
+	pending=false
 	geo.clear()
 	for l in rig.layers: geo.append(rig.geometry(l))
 	queue_redraw()

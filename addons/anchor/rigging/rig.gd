@@ -263,6 +263,35 @@ func neighbors(id):
 			if other not in ids: ids.append(other)
 	return ids
 
+# Common case without rails or angular limits. Keep the same edge order and
+# convergence rule while removing Dictionary access from the iterative loop.
+func project_distances(pairs,iterations:int,mobility:PackedFloat64Array):
+	if pairs.is_empty(): return
+	var ids=PackedInt32Array()
+	var lengths=PackedFloat64Array()
+	for e in pairs:
+		if mobility[e[0]]+mobility[e[1]]==0: continue
+		ids.append(e[0])
+		ids.append(e[1])
+		lengths.append(e[2])
+	var pos=PackedVector2Array()
+	for a in points: pos.append(a.p)
+	for step in iterations:
+		var error=0.0
+		for k in lengths.size():
+			var i=ids[k*2]
+			var j=ids[k*2+1]
+			var d=pos[j]-pos[i]
+			var length=d.length()
+			var diff=length-lengths[k]
+			error=maxf(error,absf(diff))
+			var dir=d.normalized() if length>0.0001 else Vector2.DOWN
+			var corr=dir*diff/(mobility[i]+mobility[j])
+			pos[i]+=corr*mobility[i]
+			pos[j]-=corr*mobility[j]
+		if error<0.001: break
+	for i in pos.size(): points[i].p=pos[i]
+
 func project(pairs,iterations,held={}):
 	var mobility=[]
 	var joints=[]
@@ -270,6 +299,9 @@ func project(pairs,iterations,held={}):
 		var a=points[i]
 		mobility.append(0.0 if anchored(i) or held.has(i) else 1.0/a.get("mass",1.0))
 		if a.has("hinge") or a.has("rail"): joints.append(i)
+	if joints.is_empty():
+		project_distances(pairs,iterations,PackedFloat64Array(mobility))
+		return
 	for step in iterations:
 		var error=0.0
 		for e in pairs:
@@ -357,50 +389,99 @@ func is_affine(l):
 	return not l.has("coords") and not l.get("wind",false) and l.get("effects",[]).is_empty() and (not l.soft or l.ids.size()<2)
 
 # MLS centroids and local coefficients depend only on bind space.
-func fit_table(l,coords):
+class FitTable:
+	var signature
+	var weights=PackedFloat64Array()
+	var coeff=PackedVector2Array()
+	var totals=PackedFloat64Array()
+	var norms=PackedFloat64Array()
+	var offsets=PackedVector2Array()
+	var distances=PackedFloat64Array()
+
+func fit_table(l,coords:PackedVector2Array) -> FitTable:
 	var influence=[]
 	for id in l.ids: influence.append(points[id].get("influence",1.0))
-	var signature=[l.size,l.local,coords,influence]
+	var signature=[l.size,l.local,coords,influence,l.soft]
 	var key=hash(signature)
-	if fits.has(key) and fits[key].signature==signature: return fits[key].rows
-	var rows=[]
+	if fits.has(key) and fits[key].signature==signature: return fits[key]
+	var table=FitTable.new()
+	table.signature=signature.duplicate(true)
 	for t in coords:
-		var x=t*l.size
+		var x:Vector2=t*l.size
 		var src=Vector2.ZERO
 		var total=0.0
-		var weights=PackedFloat64Array()
-		var coeff=PackedVector2Array()
+		var distance=INF if not l.local.is_empty() else x.y
+		var start=table.weights.size()
 		for j in l.ids.size():
-			var w=influence[j]/maxf(0.00001,x.distance_squared_to(l.local[j]))
+			var bind:Vector2=l.local[j]
+			var square=x.distance_squared_to(bind)
+			distance=minf(distance,x.distance_to(bind))
+			if not l.soft or l.ids.size()<2: continue
+			var w:float=influence[j]/maxf(0.00001,square)
 			total+=w
-			src+=l.local[j]*w
-			weights.append(w)
+			src+=bind*w
+			table.weights.append(w)
+		table.distances.append(distance)
+		if not l.soft or l.ids.size()<2: continue
 		src/=total
 		var norm=0.0
 		for j in l.ids.size():
-			var a=l.local[j]-src
-			norm+=a.length_squared()*weights[j]
-			coeff.append(a*weights[j])
-		rows.append([weights,coeff,total,norm,x-src])
+			var a:Vector2=l.local[j]-src
+			var w=table.weights[start+j]
+			norm+=a.length_squared()*w
+			table.coeff.append(a*w)
+		table.offsets.append(x-src)
+		table.totals.append(total)
+		table.norms.append(norm)
 	if fits.size()>=64: fits.clear()
-	fits[key]={"signature":signature.duplicate(true),"rows":rows}
-	return rows
+	fits[key]=table
+	return table
 
-func deform(l,coords):
-	var verts=PackedVector2Array()
+func deform(l,coords:PackedVector2Array) -> PackedVector2Array:
 	var dst=PackedVector2Array()
 	for id in l.ids: dst.append(points[id].p)
-	for row in fit_table(l,coords):
+	var tab=fit_table(l,coords)
+	var weights:PackedFloat64Array=tab.weights
+	var coeff:PackedVector2Array=tab.coeff
+	var offsets:PackedVector2Array=tab.offsets
+	var totals:PackedFloat64Array=tab.totals
+	var norms:PackedFloat64Array=tab.norms
+	var n=dst.size()
+	var stretch:bool=mode==2
+	var verts=PackedVector2Array()
+	verts.resize(coords.size())
+	var base=0
+	# Three-point bends dominate arm, leg and scarf rigs. Avoid two nested
+	# dynamic loops per vertex while keeping the same accumulation order.
+	if n==3:
+		var p=dst[0]
+		var q=dst[1]
+		var r=dst[2]
+		for i in coords.size():
+			var c=(p*weights[base]+q*weights[base+1]+r*weights[base+2])/totals[i]
+			var a=coeff[base]
+			var b=coeff[base+1]
+			var d=coeff[base+2]
+			var u=p-c
+			var v=q-c
+			var w=r-c
+			var cs=Vector2(a.dot(u),a.cross(u))+Vector2(b.dot(v),b.cross(v))+Vector2(d.dot(w),d.cross(w))
+			var scale_factor=cs.length()/norms[i] if stretch and norms[i]>0.000001 else 1.0
+			verts[i]=c+offsets[i].rotated(cs.angle())*scale_factor
+			base+=3
+		return verts
+	for i in coords.size():
 		var c=Vector2.ZERO
+		for j in n: c+=dst[j]*weights[base+j]
+		c/=totals[i]
 		var cs=Vector2.ZERO
-		for j in dst.size(): c+=dst[j]*row[0][j]
-		c/=row[2]
-		for j in dst.size():
-			var a=row[1][j]
-			var b=dst[j]-c
+		for j in n:
+			var a:Vector2=coeff[base+j]
+			var b:Vector2=dst[j]-c
 			cs+=Vector2(a.dot(b),a.cross(b))
-		var scale_factor=cs.length()/row[3] if mode==2 and row[3]>0.000001 else 1.0
-		verts.append(c+row[4].rotated(cs.angle())*scale_factor)
+		var scale_factor=cs.length()/norms[i] if stretch and norms[i]>0.000001 else 1.0
+		verts[i]=c+offsets[i].rotated(cs.angle())*scale_factor
+		base+=n
 	return verts
 
 func uvs(l):
@@ -411,8 +492,26 @@ func triangles(l):
 	if is_affine(l): return PackedInt32Array([0,1,3,0,3,2])
 	return PackedInt32Array(l.tris) if l.has("tris") else indices
 
+# Cache the latest pose of each ordinary binding. Effects can read external
+# state and painted meshes have mutable topology, so neither is memoized.
+var last_mesh={}
 func geometry(l):
-	var coords=uvs(l)
+	if l.has("coords") or not l.get("effects",[]).is_empty():
+		return build_mesh(l,uvs(l))
+	var key=hash([l.ids,l.local,l.size,l.origin])
+	var signature=[l.ids,l.local,l.size,l.soft,l.origin,l.get("angle",0),l.get("turn",0),l.get("magnify",1),mode]
+	if l.get("wind",false): signature.append_array([cursor,duration])
+	for id in l.ids:
+		signature.append(points[id].p)
+		signature.append(points[id].get("influence",1.0))
+	var prior=last_mesh.get(key)
+	if prior and prior[0]==signature: return prior[1].duplicate()
+	var result=build_mesh(l,uvs(l))
+	if last_mesh.size()>=128 and not prior: last_mesh.clear()
+	last_mesh[key]=[signature.duplicate(true),result.duplicate()]
+	return result
+
+func build_mesh(l,coords:PackedVector2Array):
 	var verts=PackedVector2Array()
 	if l.soft and l.ids.size()>1:
 		verts=deform(l,coords)
@@ -422,12 +521,10 @@ func geometry(l):
 		var dy=warp(l,Vector2(0,l.size.y))-base
 		for t in coords: verts.append(base+dx*t.x+dy*t.y)
 	if l.get("wind",false):
+		var distances:PackedFloat64Array=fit_table(l,coords).distances
+		var phase:float=TAU*cursor/float(duration)
 		for j in verts.size():
-			var pixel=coords[j]*l.size
-			var dist=pixel.y if l.local.is_empty() else INF
-			for pin in l.local: dist=minf(dist,pin.distance_to(pixel))
-			var phase=TAU*cursor/float(duration)-coords[j].y*3+coords[j].x*2
-			verts[j]+=Vector2(0.7,1.0)*minf(14,dist*0.18)*sin(phase)
+			verts[j]+=Vector2(0.7,1.0)*minf(14,distances[j]*0.18)*sin(phase-coords[j].y*3+coords[j].x*2)
 	if not l.get("effects",[]).is_empty(): Effects.apply(self,l,verts,coords)
 	if l.has("coords"):
 		var rigid=l.duplicate()
