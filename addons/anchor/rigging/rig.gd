@@ -1,0 +1,444 @@
+extends RefCounted
+
+# Points are shared across layers. Each binding stores a pixel in the original texture.
+var points = []
+var layers = []
+const Limb=preload("limb_solver.gd")
+const Motion=preload("../core/motion.gd")
+var current="主动画"
+var clips={"主动画":Motion.clip()}
+var keys:
+	get: return clips[current].keys
+var duration:
+	get: return clips[current].length
+var fps:
+	get: return clips[current].fps
+
+func poses():
+	var result=[]
+	for c in clips.values():
+		result.append_array(c.keys.values())
+		if c.has("rest"): result.append(c.rest)
+	return result
+
+# Even an unkeyed clip needs a reproducible starting pose when independent
+# property tracks appear, or when a different clip becomes active.
+func ensure_rest(previous=null):
+	var clip=clips[current]
+	if clip.has("rest"): return
+	if previous==null:
+		clip.rest=pose()
+	else:
+		clip.rest=previous.duplicate(true)
+
+func duplicate_clip(title):
+	if title.is_empty() or clips.has(title): return false
+	ensure_rest()
+	var c=clips[current].duplicate(true)
+	c.title=title
+	clips[title]=c
+	for obj in points+layers:
+		if obj.has("tracks") and obj.tracks.has(current):
+			obj.tracks[title]=obj.tracks[current].duplicate(true)
+	current=title
+	return true
+var mode = 0
+var cursor=0.0
+var indices = PackedInt32Array()
+var uv = PackedVector2Array()
+const N = 22
+
+func _init():
+	for y in N+1:
+		for x in N+1:
+			uv.append(Vector2(x,y)/N)
+			if x<N and y<N:
+				var i = y*(N+1)+x
+				indices.append_array([i,i+1,i+N+1,i+1,i+N+2,i+N+1])
+
+func point(p, fixed=false):
+	points.append({"p":p,"fixed":fixed})
+	return points.size()-1
+
+func anchored(i):
+	var a=points[i]
+	return a.fixed or barrier(i)
+
+func barrier(i):
+	var a=points[i]
+	return a.get("locked",false) or a.get("block",false)
+
+func can_parent(id,parent):
+	while parent!=-1:
+		if parent==id or parent<0 or parent>=points.size(): return false
+		parent=points[parent].get("parent",-1)
+	return true
+
+# A rigid layer located by multiple stationary pins must move as a unit.
+func rigid_selection(selection):
+	var ids=selection.duplicate()
+	var changed=true
+	while changed:
+		changed=false
+		for l in layers:
+			if l.soft or l.ids.size()<2: continue
+			var constrained=l.ids.filter(func(i): return anchored(i))
+			if constrained.size()<2 or not constrained.any(func(i):return i in ids): continue
+			for i in l.ids:
+				if i not in ids:
+					ids.append(i)
+					changed=true
+	return ids
+
+func control_targets(requested):
+	var result={}
+	for id in requested:
+		var delta=requested[id]-points[id].p
+		var group=rigid_selection([id])
+		if group.any(func(i): return points[i].fixed or points[i].get("locked",false)): continue
+		# Multiple runtime controls on one rigid attachment must agree.
+		if group.any(func(i): return requested.has(i) and not (requested[i]-points[i].p).is_equal_approx(delta)): continue
+		for i in group: result[i]=points[i].p+delta
+	apply_targets(result)
+
+# Explicit project-space targets override inherited displacement.
+func place(targets):
+	var pending=targets.keys()
+	var children={}
+	for i in points.size():
+		var a=points[i]
+		if not a.has("parent") or not a.get("follow",true) or a.get("locked",false) or a.fixed or targets.has(i): continue
+		if not children.has(a.parent): children[a.parent]=[]
+		children[a.parent].append(i)
+	var destinations=targets.duplicate()
+	while not pending.is_empty():
+		var i=pending.pop_back()
+		if points[i].get("locked",false): continue
+		var delta=destinations[i]-points[i].p
+		points[i].p=destinations[i]
+		for child in children.get(i,[]):
+			destinations[child]=points[child].p+delta
+			pending.append(child)
+
+func asset(img):
+	return preload("../core/artwork.gd").make(img)
+
+func layer(title,img,origin,ids=[],soft=false):
+	var l={"title":title,"assets":[asset(img)],"variant":0,"origin":origin,"size":Vector2(img.get_size()),"ids":ids.duplicate(),"local":[],"soft":soft,"visible":true}
+	for i in ids:
+		l.local.append(points[i].p-origin)
+	for c in clips.values():
+		for k in c.get("order",[]): k.value.append(layers.size())
+	layers.append(l)
+	return l
+
+func draw_order(t=-1,front_first=false):
+	var order=range(layers.size())
+	for k in clips[current].get("order",[]):
+		if k.t>(cursor if t<0 else t): break
+		order=k.value.duplicate()
+	if front_first: order.reverse()
+	return order
+
+func pose():
+	var p=[]
+	var v=[]
+	for a in points: p.append(a.p)
+	for l in layers: v.append(l.variant)
+	return {"p":p,"v":v}
+
+func restore(s):
+	for i in points.size():
+		if not points[i].get("locked",false): points[i].p=s.p[i]
+	for i in layers.size(): layers[i].variant=s.v[i]
+
+func sample(t):
+	cursor=t
+	var c=clips[current]
+	if not keys.is_empty():
+		sample_base(t)
+	elif c.has("rest"):
+		restore(c.rest)
+	elif clips.size()>1 or (points+layers).any(func(obj): return obj.get("tracks",{}).has(current)):
+		ensure_rest()
+	var targets={}
+	for i in points.size():
+		var track=Motion.track(points[i],current,"p")
+		if not track.is_empty() and not points[i].get("locked",false): targets[i]=Motion.sample(track,t)
+	for l in layers:
+		for prop in ["opacity","turn","magnify"]:
+			if l.has("base_"+prop): l[prop]=l["base_"+prop]
+		var tracks=l.get("tracks",{}).get(current,{})
+		for prop in tracks:
+			if not tracks[prop].is_empty(): l[prop]=Motion.sample(tracks[prop],t)
+	apply_targets(targets)
+
+func apply_targets(targets):
+	if targets.is_empty(): return
+	var pairs=edges()
+	if targets.size()==1:
+		var id=targets.keys()[0]
+		if Limb.solve(self,pairs,id,targets[id]): return
+	place(targets)
+	# Hold animated pins while their neighbours catch up. Release them only
+	# for the final pass so an impossible request cannot stretch a rigid limb.
+	if mode!=2: project(pairs,64,targets)
+	project([] if mode==2 else pairs,48)
+
+func sample_base(t):
+	var frames=keys.keys()
+	frames.sort()
+	var a=frames.front()
+	var b=frames.back()
+	for f in frames:
+		if f<=t: a=f
+		if f>=t:
+			b=f
+			break
+	restore(keys[a])
+	if a!=b:
+		var u=Motion.ease_fraction(keys[a].get("curve","linear"),float(t-a)/(b-a))
+		for i in points.size():
+			if points[i].get("locked",false): continue
+			points[i].p=points[i].p.lerp(keys[b].p[i],u)
+		solve(-1,Vector2.ZERO)
+
+func edges():
+	var result=[]
+	for l in layers:
+		for j in l.ids.size():
+			for k in range(j+1,l.ids.size()):
+				if l.soft and k!=j+1: continue
+				result.append([l.ids[j],l.ids[k],l.local[j].distance_to(l.local[k])])
+	return result
+
+# Project pair distances. In follow mode, fixed points resist motion until
+# the target cannot be reached, then the whole connected island translates.
+func solve(id,target):
+	if id>=0 and (points[id].fixed or points[id].get("locked",false)): return
+	var pairs=edges()
+	if id>=0 and Limb.solve(self,pairs,id,target): return
+	if id<0:
+		project([] if mode==2 else pairs,48)
+		return
+	# A perfectly straight chain needs a small, deterministic bend direction.
+	for e in pairs:
+		if id!=e[0] and id!=e[1]: continue
+		var mid=e[0] if id==e[1] else e[1]
+		if anchored(mid) or (points[mid].get("parent",-1)==id and points[mid].get("follow",true)): continue
+		for f in pairs:
+			if mid!=f[0] and mid!=f[1]: continue
+			var root=f[0] if mid==f[1] else f[1]
+			if root==id: continue
+			var a=points[root].p
+			var axis=target-a
+			if axis.length()>=e[2]+f[2] or axis.length()<0.001: continue
+			if absf(axis.normalized().cross(points[mid].p-a))<0.01:
+				points[mid].p+=axis.normalized().orthogonal()*minf(2.0,f[2]*0.1)
+	place({id:target})
+	project(pairs,32,{id:true})
+	if mode==2:
+		project([],8)
+		return
+	project(pairs,32)
+	if mode==1 and target.distance_to(points[id].p)>1.5:
+		var connected=Limb.component(pairs,id)
+		for i in connected:
+			if barrier(i): return
+		var offset=target-points[id].p
+		for i in connected:
+			points[i].p+=offset
+			if points[i].has("rail"): points[i].rail+=offset
+
+func neighbors(id):
+	var ids=[]
+	for pair in edges():
+		if id in [pair[0],pair[1]]:
+			var other=pair[0] if pair[1]==id else pair[1]
+			if other not in ids: ids.append(other)
+	return ids
+
+func project(pairs,iterations,held={}):
+	var mobility=[]
+	var joints=[]
+	for i in points.size():
+		var a=points[i]
+		mobility.append(0.0 if anchored(i) or held.has(i) else 1.0/a.get("mass",1.0))
+		if a.has("hinge") or a.has("rail"): joints.append(i)
+	for step in iterations:
+		var error=0.0
+		for e in pairs:
+			var a=points[e[0]]
+			var b=points[e[1]]
+			var wa=mobility[e[0]]
+			var wb=mobility[e[1]]
+			if wa+wb==0: continue
+			var d=b.p-a.p
+			var diff=d.length()-e[2]
+			error=maxf(error,absf(diff))
+			var dir=d.normalized() if d.length()>0.0001 else Vector2.DOWN
+			var corr=dir*diff/(wa+wb)
+			a.p+=corr*wa
+			b.p-=corr*wb
+		for i in joints:
+			var m=points[i]
+			if m.has("hinge"):
+				var h=m.hinge
+				var a=points[h[0]]
+				var b=points[h[1]]
+				var left=m.p-a.p
+				var right=b.p-m.p
+				if minf(left.length_squared(),right.length_squared())>0.00001:
+					var angle=rad_to_deg(left.angle_to(right))
+					var diff=deg_to_rad(clampf(angle,h[2],h[3])-angle)
+					if absf(diff)>0.000001:
+						error=maxf(error,absf(diff)*right.length())
+						var wa=mobility[h[0]]
+						var wb=mobility[h[1]]
+						if wa+wb>0:
+							if wa>0: a.p=m.p-left.rotated(-diff*wa/(wa+wb))
+							if wb>0: b.p=m.p+right.rotated(diff*wb/(wa+wb))
+						elif mobility[i]>0:
+							var chord=b.p-a.p
+							if chord.length()>0.001:
+								var middle=(a.p+b.p)*0.5
+								var half_angle=clampf(angle,h[2],h[3])*PI/360
+								m.p=middle+chord.orthogonal()*0.5*tan(half_angle)
+			if m.has("rail") and not anchored(i):
+				var axis=Vector2.from_angle(deg_to_rad(m.axis))
+				var shift=m.p-m.rail
+				var move=axis*axis.dot(shift)-shift
+				m.p+=move
+				error=maxf(error,move.length())
+		if error<0.001: break
+
+# Weighted least-squares rotation, with a local centroid for flexible layers.
+func warp(l,x):
+	if l.ids.size()<=1:
+		var anchor=l.origin+l.size*0.5 if l.ids.is_empty() else points[l.ids[0]].p
+		var local_center=l.size*0.5 if l.ids.is_empty() else l.local[0]
+		var radians=l.get("angle",0.0)+deg_to_rad(l.get("turn",0.0))
+		return anchor+(x-local_center).rotated(radians)*l.get("magnify",1.0)
+	var src=Vector2.ZERO
+	var dst=Vector2.ZERO
+	var sum=0.0
+	var w=[]
+	for j in l.ids.size():
+		var weight=1.0/maxf(0.00001,x.distance_squared_to(l.local[j])) if l.soft else 1.0
+		weight*=points[l.ids[j]].get('influence',1.0)
+		w.append(weight)
+		src+=l.local[j]*weight
+		dst+=points[l.ids[j]].p*weight
+		sum+=weight
+	src/=sum
+	dst/=sum
+	var cs=Vector2.ZERO
+	var norm=0.0
+	for j in l.ids.size():
+		var a=l.local[j]-src
+		var b=points[l.ids[j]].p-dst
+		cs+=Vector2(a.dot(b),a.cross(b))*w[j]
+		norm+=a.length_squared()*w[j]
+	var scale_factor=cs.length()/norm if mode==2 and norm>0.000001 else 1.0
+	return dst+(x-src).rotated(cs.angle())*scale_factor
+
+const Effects=preload('../rendering/effects.gd')
+const MeshTools=preload("mesh_tools.gd")
+
+const QUAD=[Vector2.ZERO,Vector2.RIGHT,Vector2.DOWN,Vector2.ONE]
+var fits={}
+
+func is_affine(l):
+	return not l.has("coords") and not l.get("wind",false) and l.get("effects",[]).is_empty() and (not l.soft or l.ids.size()<2)
+
+# MLS centroids and local coefficients depend only on bind space.
+func fit_table(l,coords):
+	var influence=[]
+	for id in l.ids: influence.append(points[id].get("influence",1.0))
+	var signature=[l.size,l.local,coords,influence]
+	var key=hash(signature)
+	if fits.has(key) and fits[key].signature==signature: return fits[key].rows
+	var rows=[]
+	for t in coords:
+		var x=t*l.size
+		var src=Vector2.ZERO
+		var total=0.0
+		var weights=PackedFloat64Array()
+		var coeff=PackedVector2Array()
+		for j in l.ids.size():
+			var w=influence[j]/maxf(0.00001,x.distance_squared_to(l.local[j]))
+			total+=w
+			src+=l.local[j]*w
+			weights.append(w)
+		src/=total
+		var norm=0.0
+		for j in l.ids.size():
+			var a=l.local[j]-src
+			norm+=a.length_squared()*weights[j]
+			coeff.append(a*weights[j])
+		rows.append([weights,coeff,total,norm,x-src])
+	if fits.size()>=64: fits.clear()
+	fits[key]={"signature":signature.duplicate(true),"rows":rows}
+	return rows
+
+func deform(l,coords):
+	var verts=PackedVector2Array()
+	var dst=PackedVector2Array()
+	for id in l.ids: dst.append(points[id].p)
+	for row in fit_table(l,coords):
+		var c=Vector2.ZERO
+		var cs=Vector2.ZERO
+		for j in dst.size(): c+=dst[j]*row[0][j]
+		c/=row[2]
+		for j in dst.size():
+			var a=row[1][j]
+			var b=dst[j]-c
+			cs+=Vector2(a.dot(b),a.cross(b))
+		var scale_factor=cs.length()/row[3] if mode==2 and row[3]>0.000001 else 1.0
+		verts.append(c+row[4].rotated(cs.angle())*scale_factor)
+	return verts
+
+func uvs(l):
+	if is_affine(l): return PackedVector2Array(QUAD)
+	return PackedVector2Array(l.coords) if l.has("coords") else self.uv
+
+func triangles(l):
+	if is_affine(l): return PackedInt32Array([0,1,3,0,3,2])
+	return PackedInt32Array(l.tris) if l.has("tris") else indices
+
+func geometry(l):
+	var coords=uvs(l)
+	var verts=PackedVector2Array()
+	if l.soft and l.ids.size()>1:
+		verts=deform(l,coords)
+	else:
+		var base=warp(l,Vector2.ZERO)
+		var dx=warp(l,Vector2(l.size.x,0))-base
+		var dy=warp(l,Vector2(0,l.size.y))-base
+		for t in coords: verts.append(base+dx*t.x+dy*t.y)
+	if l.get("wind",false):
+		for j in verts.size():
+			var pixel=coords[j]*l.size
+			var dist=pixel.y if l.local.is_empty() else INF
+			for pin in l.local: dist=minf(dist,pin.distance_to(pixel))
+			var phase=TAU*cursor/float(duration)-coords[j].y*3+coords[j].x*2
+			verts[j]+=Vector2(0.7,1.0)*minf(14,dist*0.18)*sin(phase)
+	if not l.get("effects",[]).is_empty(): Effects.apply(self,l,verts,coords)
+	if l.has("coords"):
+		var rigid=l.duplicate()
+		rigid.soft=false
+		var base=PackedVector2Array()
+		var p=warp(rigid,Vector2.ZERO)
+		var dx=warp(rigid,Vector2(l.size.x,0))-p
+		var dy=warp(rigid,Vector2(0,l.size.y))-p
+		for i in verts.size():
+			base.append(p+dx*coords[i].x+dy*coords[i].y)
+			verts[i]=base[i].lerp(verts[i],l.weights[i])
+		if l.get("protect",false): MeshTools.protect(l,verts,base)
+	return verts
+func skin_names():
+	var names=[]
+	for l in layers:
+		for title in l.get("skins",{}):
+			if title not in names: names.append(title)
+	return names
