@@ -4,7 +4,9 @@
 
 ## 运行
 
-使用 Godot 4.8 打开本目录的 project.godot，按 F5。项目使用 Compatibility 渲染器，已包含 MIT 授权的 Anchor Godot 播放器源码，可单独克隆运行。命令行也可在本目录运行 `godot --path .`。
+源码检出后，将 anchor-rust 和 anchor-godot 放在本仓库同级。安装 Rust 1.94+ 和平台链接器，在本目录运行 `pwsh -File ../anchor-godot/scripts/build-native.ps1 -Project .`。更新核心后重新构建。Windows 单独导出 PCK 时将 addons/anchor/bin/anchor_godot.dll 放到游戏可执行文件旁。
+
+使用 Godot 4.8 打开本目录的 project.godot，按 F5。项目使用 Compatibility 渲染器，已包含 MIT 授权的 Anchor Godot 播放器源码。命令行也可在本目录运行 `godot --path .`。
 
 | 按键 | 操作 |
 | --- | --- |

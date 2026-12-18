@@ -1,3 +1,4 @@
 .godot/
 .local/
 *.uid
+/addons/anchor/bin/

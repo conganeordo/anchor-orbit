@@ -44,7 +44,8 @@ func refresh():
 		return
 	pending=false
 	geo.clear()
-	for l in rig.layers: geo.append(rig.geometry(l))
+	if not rig.native.prepare(rig): return
+	for l in rig.layers: geo.append(rig.geometry(l,true))
 	queue_redraw()
 
 func nearest(p):

@@ -15,13 +15,14 @@ const Asset=preload("../core/anchor_resource.gd")
 @export var loop=true
 signal animation_event(event_name)
 signal animation_finished
-const Transport=preload("motion_player.gd")
 
-var overlays=preload("overlays.gd").new()
+
+var overlays=[]
 var smooth_fade=false
 
 func set_overlays(items):
-	if not view.rig or not overlays.configure(view.rig,items): return false
+	if not view.rig or not view.rig.native.overlays(view.rig,items): return false
+	overlays=items.duplicate(true)
 	seek(view.rig.cursor)
 	return true
 
@@ -44,12 +45,14 @@ func play_synced(title,fade_seconds=0.0):
 
 func play_clip(title,fade_seconds=0.0,sync_phase=false):
 	if not view.rig or not view.rig.clips.has(title) or not is_finite(fade_seconds): return false
+	# Recheck mutable tracks at clip boundaries without hashing them every tick.
+	var r=view.rig
+	var prior=r.native.core
+	if not r.native.prepare(r,true): return false
+	if prior!=r.native.core: seek(r.cursor)
 	var phase=normalized_phase()
-	transition=animated_pose.duplicate(true) if not animated_pose.is_empty() else view.rig.pose()
-	if not transition.has("properties"): transition.properties=[]
-	if transition.properties.is_empty():
-		for l in view.rig.layers:
-			transition.properties.append([l.get("turn",0.0),l.get("magnify",1.0),l.get("opacity",1.0)])
+	transition={"start":true} if fade_seconds>0 else {}
+
 	fade_duration=maxf(0,fade_seconds)
 	fade_time=0.0
 	view.rig.current=title
@@ -87,6 +90,7 @@ func reload_resource():
 	var rig=resource.instantiate_rig()
 	if not rig: return false
 	if not view.rig: return install(rig)
+	if not rig.native.prepare(rig): return false
 	var phase=normalized_phase()
 	var prev=view.rig
 	if rig.clips.has(prev.current): rig.current=prev.current
@@ -96,8 +100,8 @@ func reload_resource():
 	for i in view.overrides: images[prev.layers[i].title]=view.overrides[i]
 	view.rig=rig
 	transition.clear()
-	animated_pose.clear()
-	overlays=preload("overlays.gd").new()
+	rig.native.frozen=true
+	overlays=[]
 	targets.clear()
 	view.overrides.clear()
 	if skin not in rig.skin_names(): skin=""
@@ -117,53 +121,38 @@ var tree_phase:float:
 			pause()
 			seek_phase(value)
 var tree_weight:float:
-	get: return overlays.stack[0].get("weight",1.0) if not overlays.stack.is_empty() else 0.0
+	get: return overlays[0].get("weight",1.0) if not overlays.is_empty() else 0.0
 	set(value):
-		if view.rig and not overlays.stack.is_empty() and is_finite(value):
-			overlays.stack[0].weight=clampf(value,0,1)
+		if view.rig and not overlays.is_empty() and is_finite(value):
+			overlays[0].weight=clampf(value,0,1)
 			seek(view.rig.cursor)
 
 func install(rig):
 	if rig==null: return false
+	for clip in rig.clips.values():
+		if not clip.has('rest'): clip.rest=rig.pose()
+	if not rig.native.prepare(rig): return false
 	transition={}
-	overlays=preload("overlays.gd").new()
+	overlays=[]
 	targets.clear()
 	view.overrides.clear()
-	animated_pose.clear()
+	rig.native.frozen=true
 	skin=""
 	view.rig=rig
 	if rig.clips.has(initial_clip): rig.current=initial_clip
-	for clip in rig.clips.values():
-		if not clip.has('rest'): clip.rest=rig.pose()
 	if playing: play()
 	else: seek(0)
 	return true
 
 func seek(frame):
 	if not view.rig or not is_finite(frame): return
-	view.rig.sample(clampf(frame,0,view.rig.duration))
-	if not transition.is_empty() and fade_time<fade_duration:
-		var u=fade_time/fade_duration
-		if smooth_fade: u=u*u*(3-2*u)
-		for j in view.rig.points.size():
-			view.rig.points[j].p=transition.p[j].lerp(view.rig.points[j].p,u)
-		for i in view.rig.layers.size():
-			var l=view.rig.layers[i]
-			var a=transition.properties[i]
-			if u<0.5: l.variant=transition.v[i]
-			for prop in ["turn","magnify","opacity"]:
-				# Preserve the unblended defaults even without a target track.
-				if not l.has("base_"+prop): l["base_"+prop]=l.get(prop,view.rig.Motion.DEFAULTS[prop])
-			l.turn=a[0]+wrapf(l.get("turn",0.0)-a[0],-180.0,180.0)*u
-			l.magnify=lerpf(a[1],l.get("magnify",1.0),u)
-			l.opacity=lerpf(a[2],l.get("opacity",1.0),u)
-		if u>0: view.rig.solve(-1,Vector2.ZERO)
-	animated_pose=view.rig.pose()
-	if not overlays.stack.is_empty():
-		animated_pose.properties=[]
-		for l in view.rig.layers:
-			animated_pose.properties.append([l.get("turn",0.0),l.get("magnify",1.0),l.get("opacity",1.0)])
-		overlays.apply(view.rig)
+	var r=view.rig
+	if not r.native.overlays(r,overlays): return
+	var u=fade_time/fade_duration if not transition.is_empty() and fade_duration>0 else 1.0
+	r.sample(clampf(frame,0,r.duration),clampf(u,0,1),transition.get("start",false),smooth_fade)
+	transition.erase("start")
+	if u<1: transition.active=true
+
 	var requested={}
 	for i in targets:
 		var a=view.rig.points[i]
@@ -194,12 +183,13 @@ func advance(dt):
 	var r=view.rig
 	var end=r.cursor+dt*r.fps*speed
 	if not is_finite(end): return
-	var finished=not loop and (end>=r.duration or end<=0)
-	if not loop: end=clampf(end,0,r.duration)
-	var crossed=Transport.crossed_events(r.clips[r.current].events,r.cursor,end,r.duration,loop)
+	var tick=r.native.core.advance_clock(JSON.stringify(r.clips[r.current].events),r.cursor,end,r.duration,loop)
+	if tick.is_empty(): return
+	var finished=tick.finished
+	var crossed=tick.events
 	fade_time+=absf(dt)
 	if finished or fade_time>=fade_duration: transition.clear()
-	seek(fposmod(end,r.duration) if loop else end)
+	seek(tick.frame)
 	if finished: playing=false
 	for marker in crossed: animation_event.emit(marker)
 	if finished: animation_finished.emit()
@@ -208,7 +198,6 @@ func _process(delta):
 	if playing: advance(delta)
 
 var targets={}
-var animated_pose={}
 var last_error=""
 
 func lookup(items,title):

@@ -1,5 +1,5 @@
 extends Node2D
-## Dependency-free player for AVM1 .motion.json files.
+## Godot renderer for AVM1 .motion.json files.
 @export_file("*.json") var source=""
 @export var playing=true
 @export var speed=1.0
@@ -12,6 +12,7 @@ signal animation_finished
 signal animation_event(event_name)
 
 var data={}
+var core
 var cursor=0.0
 
 func _ready():
@@ -76,6 +77,9 @@ func load_file(path):
 	for ev in pack.events:
 		if not ev is Dictionary or not ev.get("t") is float or not ev.get("name") is String: return false
 		if ev.t<0 or ev.t>pack.frames.size() or floor(ev.t)!=ev.t: return false
+		ev.t=int(ev.t)
+	if not core: core=preload("../core/native.gd").create()
+	if not core: return false
 	data=pack
 	if playing: play()
 	else: seek(0)
@@ -106,38 +110,16 @@ func stop():
 	playing=false
 	seek(0)
 
-# Preserve marker order over skipped frames, backwards playback and multiple
-# wraps. A seek emits nothing. Advance crosses (old, next] or [next, old).
-static func crossed_events(events,old,next,length,looping):
-	var result=[]
-	if events.is_empty() or old==next or length<=0: return result
-	var forward=next>old
-	var hits=[]
-	for ev in events:
-		if not looping:
-			if (forward and old<ev.t and ev.t<=next) or (not forward and next<=ev.t and ev.t<old):
-				hits.append([ev.t,ev])
-			continue
-		var first=floori((old-ev.t)/length)+1 if forward else ceili((old-ev.t)/length)-1
-		var at=first*length+ev.t
-		while (at<=next if forward else at>=next):
-			hits.append([at,ev])
-			at+=length if forward else -length
-	hits.sort_custom(func(a,b):
-		if a[0]==b[0]: return a[1].t>b[1].t if forward else a[1].t<b[1].t
-		return a[0]<b[0] if forward else a[0]>b[0])
-	for hit in hits: result.append(hit[1].name)
-	return result
-
 func advance(dt):
 	if data.is_empty() or dt==0 or speed==0: return
 	var n=data.frames.size()
 	var end=cursor+dt*data.fps*speed
 	if not is_finite(end): return
-	var finished=not loop and (end>=n or end<=0)
-	if not loop: end=clampf(end,0,n)
-	var crossed=crossed_events(data.events,cursor,end,n,loop)
-	cursor=fposmod(end,n) if loop else end
+	var tick=core.advance_clock(JSON.stringify(data.events),cursor,end,n,loop)
+	if tick.is_empty(): return
+	var finished=tick.finished
+	var crossed=tick.events
+	cursor=tick.frame
 	queue_redraw()
 	if finished: playing=false
 	for marker in crossed: animation_event.emit(marker)
@@ -160,14 +142,12 @@ func _draw():
 		var l=data.layers[i]
 		var verts:PackedVector2Array=a[i].xy
 		if t>0:
-			verts=verts.duplicate()
-			var next:PackedVector2Array=b[i].xy
-			for j in verts.size(): verts[j]=verts[j].lerp(next[j],t)
+			verts=core.interpolate(verts,b[i].xy,t)
 		var texture=l.images[int(l.skins.get(skin,a[i].variant))]
 		var colors=PackedColorArray([Color(1,1,1,lerpf(a[i].opacity,b[i].opacity,t))])
 		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(),l.triangles,verts,colors,l.uv,PackedInt32Array(),PackedFloat32Array(),texture.get_rid())
 
 func marker(title):
 	if not data.has("markers"): return null
-	var m=data.markers[int(cursor)].get(title)
+	var m=data.markers[mini(int(cursor),data.frames.size()-1)].get(title)
 	return Transform2D(m[2],Vector2(m[0],m[1])) if m else null
