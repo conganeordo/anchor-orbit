@@ -82,9 +82,15 @@ func barrier(i):
 	return a.get("locked",false) or a.get("block",false)
 
 func can_parent(id,parent):
-	while parent!=-1:
-		if parent==id or parent<0 or parent>=points.size(): return false
-		parent=points[parent].get("parent",-1)
+	var stack=[parent]
+	var seen={}
+	while not stack.is_empty():
+		var k=stack.pop_back()
+		if k==-1 or seen.has(k): continue
+		if k==id or k<0 or k>=points.size(): return false
+		seen[k]=true
+		stack.append(points[k].get("parent",-1))
+		if points[k].has("attachment"): stack.append(points[k].attachment.direction)
 	return true
 
 # A rigid layer located by multiple stationary pins must move as a unit.
@@ -159,7 +165,7 @@ func sample(t,fade=1.0,start=false,smooth=false):
 			if k.t>t: break
 			active_controls[i]=k.value
 	if keys.is_empty() and not clips[current].has("rest"):
-		if clips.size()>1 or (points+layers).any(func(obj):return obj.get("tracks",{}).has(current)): ensure_rest()
+		if clips.size()>1 or not clips[current].get("contacts",[]).is_empty() or points.any(func(p):return p.has("attachment")) or (points+layers).any(func(obj):return obj.get("tracks",{}).has(current)): ensure_rest()
 		elif fade>=1.0 and native.overlay_json=="[]": return
 	if not native.prepare(self): return
 	var values=native.core.sample(current,t,fade,start,smooth)
@@ -223,8 +229,33 @@ func triangles(l):
 	if is_affine(l): return PackedInt32Array([0,1,3,0,3,2])
 	return PackedInt32Array(l.tris) if l.has("tris") else indices
 
+func geometry_all(prepared=false):
+	if not prepared and not native.prepare(self): return []
+	var geo=[]
+	var joined=false
+	for l in layers:
+		geo.append(raw_geometry(l))
+		if not l.get("seams",[]).is_empty(): joined=true
+	if not joined: return geo
+	var packed=PackedVector2Array()
+	for vertices in geo: packed.append_array(vertices)
+	var solved=native.core.stitch(packed)
+	if solved.size()!=packed.size(): return []
+	var cursor_i=0
+	for i in geo.size():
+		var end=cursor_i+geo[i].size()
+		geo[i]=solved.slice(cursor_i,end)
+		cursor_i=end
+	return geo
+
 func geometry(l,prepared=false):
 	if not prepared and not native.prepare(self): return PackedVector2Array()
+	if layers.any(func(item):return not item.get("seams",[]).is_empty()):
+		var index=layers.find_custom(func(item):return is_same(item,l))
+		return geometry_all(true)[index] if index>=0 else PackedVector2Array()
+	return raw_geometry(l)
+
+func raw_geometry(l):
 	var i=layers.find_custom(func(item):return is_same(item,l))
 	if i<0: return PackedVector2Array()
 	var hook=Callable()

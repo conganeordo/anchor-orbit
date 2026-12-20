@@ -6,6 +6,7 @@ var pan=Vector2.ZERO
 var active=-1
 var selected=-1
 var mesh=false
+var paint_channel="weights"
 var handles=preload("transform_handles.gd").new()
 var pins=true
 var geo=[]
@@ -45,7 +46,7 @@ func refresh():
 	pending=false
 	geo.clear()
 	if not rig.native.prepare(rig): return
-	for l in rig.layers: geo.append(rig.geometry(l,true))
+	geo=rig.geometry_all(true)
 	queue_redraw()
 
 func nearest(p):
@@ -97,12 +98,12 @@ func _draw():
 		draw_line(Vector2(0,center().y+203*zoom),Vector2(size.x,center().y+203*zoom),Color("303034"))
 	draw_set_transform(center(),0,Vector2.ONE*zoom)
 	for g in ghosts:
-		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(),g[0],g[1],PackedColorArray([Color(0.6,0.9,1,0.19/absf(g[4])) if g.size()>4 and g[4]<0 else Color(1,0.68,0.42,0.19/absf(g[4]) if g.size()>4 else 0.19)]),g[2],PackedInt32Array(),PackedFloat32Array(),g[3].get_rid())
+		preload("res://addons/anchor/rendering/cut.gd").submit(get_canvas_item(),g[0],g[1],PackedColorArray([Color(0.6,0.9,1,0.19/absf(g[4])) if g.size()>4 and g[4]<0 else Color(1,0.68,0.42,0.19/absf(g[4]) if g.size()>4 else 0.19)]),g[2],g[3],g[5] if g.size()>5 else [])
 	for i in rig.draw_order():
 		var l=rig.layers[i]
 		if not l.visible: continue
 		var texture=overrides.get(i,l.assets[l.variant].tex)
-		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(),rig.triangles(l),geo[i],PackedColorArray([Color(1,1,1,l.get('opacity',1.0)) ]),rig.uvs(l),PackedInt32Array(),PackedFloat32Array(),texture.get_rid())
+		preload("res://addons/anchor/rendering/cut.gd").submit(get_canvas_item(),rig.triangles(l),geo[i],PackedColorArray([Color(1,1,1,l.get('opacity',1.0)) ]),rig.uvs(l),texture,l.get("cut",[]))
 	if clean: return
 	if trajectory.size()>1:
 		draw_polyline(trajectory,Color("ffaf68"),1.4/zoom,true)
@@ -118,7 +119,11 @@ func _draw():
 		var l=rig.layers[selected]
 		var ids=rig.triangles(l)
 		if l.has('weights'):
-			for i in v.size(): draw_circle(v[i],2.6/zoom,Color('ff755f').lerp(mint,l.weights[i]))
+			var field=l.get("material",{}).get(paint_channel,[])
+			for i in v.size():
+				var val=l.weights[i] if paint_channel=="weights" else (field[i] if not field.is_empty() else 0)
+				var color=Color("ff755f").lerp(mint,val) if paint_channel=="weights" else Color("438bff").lerp(Color("ffb338"),val)
+				draw_circle(v[i],2.8/zoom,color)
 		for j in range(0,ids.size(),3):
 			var a=v[ids[j]]
 			var b=v[ids[j+1]]

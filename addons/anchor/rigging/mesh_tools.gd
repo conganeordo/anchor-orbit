@@ -27,9 +27,68 @@ static func generate(l,n,alpha):
 
 static func triangulate(l):
 	var ids=Geometry2D.triangulate_delaunay(PackedVector2Array(l.coords))
-	l.tris=Array(ids)
+	l.tris=[]
+	for k in range(0,ids.size(),3):
+		var a=l.coords[ids[k]]
+		if absf((l.coords[ids[k+1]]-a).cross(l.coords[ids[k+2]]-a))>0.00000001:
+			l.tris.append_array([ids[k],ids[k+1],ids[k+2]])
+
+const CHANNELS=["stiffness","stretch","bend","area"]
+
+static func valid_span(l,edge):
+	if not l.has("coords") or not edge is Array or edge.size()!=2: return false
+	for i in edge:
+		if not i is int or i<0 or i>=l.coords.size(): return false
+	return ((l.coords[edge[0]]-l.coords[edge[1]])*l.size).length()>=0.0001
+
+static func valid_joins(layers):
+	var occupied={}
+	var followers={}
+	for i in layers.size():
+		var src=layers[i]
+		if not src.get("seams",[]) is Array: return false
+		for s in src.get("seams",[]):
+			if not s is Dictionary or not s.get("disabled",false) is bool: return false
+			if s.get("mode","weld")=="shared" and not s.get("disabled",false):
+				if followers.has(i): return false
+				followers[i]=true
+	for i in layers.size():
+		var l=layers[i]
+		if not l.get("seams",[]) is Array: return false
+		for seam in l.get("seams",[]):
+			if not seam is Dictionary or not seam.get("other") is int: return false
+			var j=seam.other
+			if j<0 or j>=layers.size() or j==i: return false
+			if not valid_span(l,seam.get("edge")) or not valid_span(layers[j],seam.get("paired")): return false
+			for spec in [["overlap",-10000,10000],["width",0,1],["limit",1,10],["radius",0,100000]]:
+				var x=seam.get(spec[0])
+				if typeof(x) not in [TYPE_INT,TYPE_FLOAT] or not is_finite(x) or x<spec[1] or x>spec[2]: return false
+			var mode=seam.get("mode","weld")
+			if mode not in ["weld","region","shared","angle","distance","section","probe"]: return false
+			for spec in [["slide",0,10000],["area",0,1],["start",-100000,100000],["end",-100000,100000]]:
+				var v=seam.get(spec[0],0)
+				if typeof(v) not in [TYPE_FLOAT,TYPE_INT] or not is_finite(v) or v<spec[1] or v>spec[2]: return false
+			if mode in ["angle","distance"] and absf(seam.get("end",0)-seam.get("start",0))<0.0001: return false
+			if seam.get("disabled",false): continue
+			if followers.has(j) or (followers.has(i) and mode!="shared"): return false
+			if mode=="shared" and (l.coords!=layers[j].coords or l.tris!=layers[j].tris): return false
+			if mode in ["angle","distance","shared","probe"]: continue
+			for side in [[i,seam.edge],[j,seam.paired]]:
+				if side[0]==j and mode!="weld": continue
+				for v in side[1]:
+					var endpoint=Vector2i(side[0],v)
+					if occupied.has(endpoint): return false
+					occupied[endpoint]=true
+	return true
 
 static func valid(l):
+	if l.has("material"):
+		if not l.material is Dictionary or not l.get("coords") is Array: return false
+		for channel in l.material:
+			var values=l.material[channel]
+			if channel not in CHANNELS or not values is Array or values.size()!=l.coords.size(): return false
+			for x in values:
+				if typeof(x) not in [TYPE_INT,TYPE_FLOAT] or x<0 or x>1: return false
 	if not l.has("coords"): return not l.has("tris") and not l.has("weights")
 	if not l.coords is Array or not l.get("tris") is Array or not l.get("weights") is Array: return false
 	var n=l.coords.size()

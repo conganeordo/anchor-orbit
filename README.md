@@ -4,9 +4,20 @@
 
 ## 运行
 
-无需 Rust 的运行方式是从 [Anchor Godot 发布页](https://github.com/conganeordo/anchor-godot/releases/latest) 下载 Anchor-Godot.zip，解压到本目录，保留 addons 结构。
+使用预编译包时，从 [Anchor Godot 发布页](https://github.com/conganeordo/anchor-godot/releases/latest) 下载 Anchor-Godot.zip，将包内 addons/anchor 整体安装到本目录，脚本与原生库使用同一版本。下方源码步骤可复现随仓版本。
 
-如需自行编译，将 anchor-rust 和 anchor-godot 放在本仓库同级。安装 Rust 1.94+ 和平台链接器，在本目录运行 `pwsh -File ../anchor-godot/scripts/build-native.ps1 -Project .`。更新核心后重新构建。Windows 单独导出 PCK 时将 addons/anchor/bin/anchor_godot.dll 放到游戏可执行文件旁。
+从源码运行时，安装 Rust 1.94+、平台链接器和 PowerShell 7。在游戏根目录执行以下命令，将两个依赖放到同级目录。
+
+```powershell
+git clone https://github.com/conganeordo/anchor-godot.git ../anchor-godot
+git clone https://github.com/conganeordo/anchor-rust.git ../anchor-rust
+git -C ../anchor-godot switch --detach (Get-Content plugin-rev)
+git -C ../anchor-rust switch --detach (Get-Content ../anchor-godot/native/runtime-rev)
+./scripts/check-plugin.ps1
+../anchor-godot/scripts/build-native.ps1 -Project .
+```
+
+更新核心后重新构建。Windows 单独导出 PCK 时将 addons/anchor/bin/anchor_godot.dll 放到游戏可执行文件旁。
 
 使用 Godot 4.8 打开本目录的 project.godot，按 F5。项目使用 Compatibility 渲染器，已包含 MIT 授权的 Anchor Godot 播放器源码。命令行也可在本目录运行 `godot --path .`。
 
@@ -24,7 +35,7 @@
 
 ## 角色编辑
 
-[Orbit.anchor.json](art/Orbit.anchor.json) 是 Anchor 工程。用 Anchor 编辑器打开即可修改动作、贴图、锚点和事件。保留片段名、右腕锚点和 strike 事件，保存后重启场景。替换工程前先提交自己的修改。
+[Orbit.anchor.json](art/Orbit.anchor.json) 是 Anchor 工程。用 Anchor 编辑器打开即可修改动作、贴图、锚点和事件。保留片段名、右腕锚点和 strike 事件，保存后重启场景。
 
 | 片段 | 帧数（默认 30 fps） | 用途 |
 | --- | ---: | --- |
@@ -34,7 +45,7 @@
 | jump | 22 | 团腿、展臂、准备落地，末帧保持到落地 |
 | combat | 18 | 蓄力、伸拳、收势。第 7 帧发送 strike |
 
-动作来自 anchor-editor 的 examples/orbit，沿用示例小猫的 11 层和 17 个锚点。addons/anchor 来自 anchor-godot，已同步步态相位与默认属性恢复修复，包含对应 LICENSE。项目根目录为 MIT 授权。
+动作来自 anchor-editor 的 examples/orbit，沿用示例小猫的 11 层和 17 个锚点。随仓脚本来自 [anchor-godot e50b521](https://github.com/conganeordo/anchor-godot/tree/e50b5211d2c83679cfa5764ef8c98e0d8577bb0d)，附带对应 LICENSE。项目根目录为 MIT 授权。
 
 ## 验证与导出
 

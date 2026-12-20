@@ -28,6 +28,7 @@ static func encode(r):
 		if c.has('render'): item.render=c.render.duplicate()
 		for f in c.keys:
 			item.frames.append({"frame":f,"pose":c.keys[f].duplicate(true)})
+		if c.has("contacts"): item.contacts=c.contacts.duplicate(true)
 		if c.has("order"): item.order=c.order.duplicate(true)
 		data.clips.append(item)
 	data.erase("frames")
@@ -62,9 +63,22 @@ static func decode(content):
 			for i in 2:
 				if not h[i] is int or h[i]<0 or h[i]>=d.points.size() or typeof(h[i+2]) not in [TYPE_FLOAT,TYPE_INT]: return null
 			if h[2]>h[3] or h[2]<-180 or h[3]>180: return null
+		if a.has("attachment"):
+			var f=a.attachment
+			if not f is Dictionary or not a.has("parent") or not f.get("direction") is int: return null
+			if f.direction<0 or f.direction>=d.points.size() or f.direction==a.parent: return null
+			for key in ["origin","offset","axis"]:
+				if not f.get(key) is Vector2 or not f[key].is_finite(): return null
+			if f.axis.length()<0.0001: return null
+			for key in ["translation","rotation","scale","angle","min_angle","max_angle"]:
+				if typeof(f.get(key)) not in [TYPE_INT,TYPE_FLOAT] or not is_finite(f[key]): return null
+				if key in ["translation","rotation","scale"] and (f[key]<0 or f[key]>1): return null
+				if absf(f[key])>360: return null
+			if f.min_angle>f.max_angle: return null
 		r.points.append(a)
 	var done={}
 	for i in r.points.size():
+		if r.points[i].has("attachment") and not r.can_parent(i,r.points[i].attachment.direction): return null
 		var k=i
 		while k!=-1 and not done.has(k):
 			done[k]=i
@@ -81,6 +95,7 @@ static func decode(content):
 			if typeof(l.get(prop,0)) not in [TYPE_FLOAT,TYPE_INT] or not is_finite(l.get(prop,0)): return null
 		for prop in ["magnify","base_magnify"]:
 			if l.get(prop,1)<0.01 or l.get(prop,1)>100: return null
+		if not valid_surface(l,r.points.size()): return null
 		if not l.get("ids") is Array or not l.get("local") is Array or l.ids.size()!=l.local.size(): return null
 		for i in l.ids.size():
 			if not l.ids[i] is int or l.ids.find(l.ids[i])!=i or l.ids[i]<0 or l.ids[i]>=r.points.size() or not l.local[i] is Vector2: return null
@@ -100,6 +115,7 @@ static func decode(content):
 		for v in l.get("skins",{}).values():
 			if not v is int or v<0 or v>=l.assets.size(): return null
 		r.layers.append(l)
+	if not r.MeshTools.valid_joins(r.layers): return null
 	var list=d.get("clips",[{"title":"主动画","length":48,"fps":24,"events":[],"frames":d.get("frames")}])
 	if d.anchor==2 and (not d.has("current") or not d.has("clips")): return null
 	if not list is Array or list.is_empty(): return null
@@ -113,6 +129,9 @@ static func decode(content):
 		r.current=c.title
 		r.clips[r.current]=r.Motion.clip(c.title,c.length,c.fps)
 		r.clips[r.current].events=c.events
+		if c.has("contacts"):
+			if not preload("contacts.gd").valid(c.contacts,c.length,r.points.size()): return null
+			r.clips[r.current].contacts=c.contacts
 		if c.has("order"):
 			if not c.order is Array: return null
 			var prior=-1
@@ -168,3 +187,27 @@ static func valid_pose(r,s):
 	for i in s.v.size():
 		if not s.v[i] is int or s.v[i]<0 or s.v[i]>=r.layers[i].assets.size(): return false
 	return true
+
+static func valid_surface(l,n):
+	if not (l.has("fields") or l.has("strip") or l.has("cut")): return true
+	if not l.get("coords") is Array: return false
+	if l.has("cut") and not preload("res://addons/anchor/rendering/cut.gd").valid(l.cut,l.coords.size()): return false
+	if not l.get("fields",[]) is Array: return false
+	for f in l.get("fields",[]):
+		if not f is Dictionary or not f.get("pin") is int or f.pin<0 or f.pin>=n: return false
+		for key in ["rest","center"]:
+			if not f.get(key) is Vector2 or not f[key].is_finite() or maxf(absf(f[key].x),absf(f[key].y))>1000: return false
+		for item in [["radius",0.01,100000],["gain",-4,4],["cap",0,100000]]:
+			if not bounded(f.get(item[0]),item[1],item[2]): return false
+	if l.has("strip"):
+		var s=l.strip
+		if not s is Dictionary or not s.get("swing",false) is bool or not s.get("pins") is Array or s.pins.size()!=3: return false
+		for i in s.pins:
+			if not i is int or i<0 or i>=n or s.pins.count(i)!=1: return false
+		if not s.get("terminal",false) is bool: return false
+		if s.get("terminal",false) and (not l.get("ids") is Array or l.ids.size()<2 or s.pins[2] not in l.ids or not bounded(s.get("from"),-4,1.999999)): return false
+		if not bounded(s.get("from"),-4,6) or not bounded(s.get("to"),-4,6) or s.from>=s.to or not bounded(s.get("round"),0.01,1): return false
+	return true
+
+static func bounded(value,lo,hi):
+	return typeof(value) in [TYPE_INT,TYPE_FLOAT] and is_finite(value) and value>=lo and value<=hi

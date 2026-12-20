@@ -19,6 +19,8 @@ signal animation_finished
 
 var overlays=[]
 var smooth_fade=false
+var waypoint_clip=""
+var waypoint_frame=0.0
 
 func set_overlays(items):
 	if not view.rig or not view.rig.native.overlays(view.rig,items): return false
@@ -43,6 +45,14 @@ func normalized_phase():
 func play_synced(title,fade_seconds=0.0):
 	return play_clip(title,fade_seconds,true)
 
+func play_contact_synced(title,fade_seconds=0.0):
+	var r=view.rig
+	if not r or not r.clips.has(title) or not is_finite(fade_seconds): return false
+	var entry=r.native.core.support_frame(title,r.cursor,r.native.positions(r))
+	if not play_synced(title,fade_seconds): return false
+	if entry>=0: seek(entry)
+	return true
+
 func play_clip(title,fade_seconds=0.0,sync_phase=false):
 	if not view.rig or not view.rig.clips.has(title) or not is_finite(fade_seconds): return false
 	# Recheck mutable tracks at clip boundaries without hashing them every tick.
@@ -51,6 +61,7 @@ func play_clip(title,fade_seconds=0.0,sync_phase=false):
 	if not r.native.prepare(r,true): return false
 	if prior!=r.native.core: seek(r.cursor)
 	var phase=normalized_phase()
+	if not r.native.core.queue_waypoint(waypoint_clip if fade_seconds>0 else "",waypoint_frame): return false
 	transition={"start":true} if fade_seconds>0 else {}
 
 	fade_duration=maxf(0,fade_seconds)

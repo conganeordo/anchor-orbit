@@ -32,6 +32,7 @@ func load_file(path):
 			if not t is Array or t.size()!=2 or not t[0] is float or not t[1] is float: return false
 			uv.append(Vector2(t[0],t[1]))
 		l.uv=uv
+		if l.has("cut") and not preload("res://addons/anchor/rendering/cut.gd").valid(l.cut,uv.size()): return false
 		if uv.size()<3 or l.triangles.is_empty() or l.triangles.size()%3!=0: return false
 		for i in l.triangles:
 			if not i is float or i<0 or i>=uv.size() or floor(i)!=i: return false
@@ -145,7 +146,7 @@ func _draw():
 			verts=core.interpolate(verts,b[i].xy,t)
 		var texture=l.images[int(l.skins.get(skin,a[i].variant))]
 		var colors=PackedColorArray([Color(1,1,1,lerpf(a[i].opacity,b[i].opacity,t))])
-		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(),l.triangles,verts,colors,l.uv,PackedInt32Array(),PackedFloat32Array(),texture.get_rid())
+		preload("res://addons/anchor/rendering/cut.gd").submit(get_canvas_item(),l.triangles,verts,colors,l.uv,texture,l.get("cut",[]))
 
 func marker(title):
 	if not data.has("markers"): return null

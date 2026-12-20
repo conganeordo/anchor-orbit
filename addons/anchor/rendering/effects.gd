@@ -1,6 +1,7 @@
 extends RefCounted
 
-const BUILTINS=["弹簧","头发","裙摆","重力","呼吸","眨眼","圆形碰撞","波浪"]
+const SECONDARY=["惯性拖尾","摆动","弹性","下垂","悬挂","风力"]
+const BUILTINS=["弹簧","头发","裙摆","重力","呼吸","眨眼","圆形碰撞","波浪"]+SECONDARY
 static var extensions={}
 
 # Register trusted code at application startup. Documents contain only data.
@@ -13,6 +14,7 @@ static func types():
 	return BUILTINS+extensions.keys()
 
 static func create(id):
+	if id in SECONDARY: return {"id":id,"amount":10.0,"cycles":1,"damping":0.65,"enabled":true,"x":3.0,"y":64.0}
 	return {"id":id,"amount":12.0,"cycles":2,"damping":0.6,"enabled":true,"x":0.0,"y":0.0}
 
 static func valid(stack):

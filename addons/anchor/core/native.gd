@@ -54,6 +54,7 @@ func prepare(r,recheck=false):
 	for c in r.clips.values():
 		var clip={"title":c.title,"fps":c.fps,"length":c.length,"events":c.events,"frames":[]}
 		if c.has("rest"): clip.rest=c.rest.duplicate(true)
+		if c.has("contacts"): clip.contacts=c.contacts.duplicate(true)
 		if c.has("order"): clip.order=c.order
 		for t in c.keys:
 			clip.frames.append({"frame":t,"pose":c.keys[t].duplicate(true)})
